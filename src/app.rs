@@ -336,18 +336,6 @@ impl App {
         None
     }
 
-    /// 按当前暂停状态推算的结束时刻。
-    pub fn projected_end(&self, now: Instant) -> DateTime<Local> {
-        let extra = self
-            .phase
-            .pause_started
-            .map_or(Duration::ZERO, |paused_at| {
-                now.saturating_duration_since(paused_at)
-            });
-        let total = self.phase.planned + self.phase.paused_total + extra;
-        self.phase.started_at + chrono::Duration::seconds(total.as_secs() as i64)
-    }
-
     pub fn banner_text(&self, now: Instant) -> Option<&str> {
         self.banner
             .as_ref()

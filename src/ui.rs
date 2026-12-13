@@ -45,24 +45,27 @@ const C_WHITE: Rgb = Rgb(250, 250, 255);
 const C_MUTED: Rgb = Rgb(168, 178, 198);
 const C_BORDER_DIM: Rgb = Rgb(110, 122, 145);
 
-const C_FOCUS_A: Rgb = Rgb(255, 123, 84);   // 暖阳珊瑚橙
-const C_FOCUS_B: Rgb = Rgb(255, 198, 92);   // 琥珀金
-const C_FOCUS_TEXT: Rgb = Rgb(255, 244, 230);
+const C_FOCUS_A: Rgb = Rgb(255, 123, 84); // 暖阳珊瑚橙
+const C_FOCUS_B: Rgb = Rgb(255, 198, 92); // 琥珀金
 
-const C_BREAK_A: Rgb = Rgb(46, 213, 175);   // 薄荷青
-const C_BREAK_B: Rgb = Rgb(86, 207, 225);   // 晴空蓝
-const C_BREAK_TEXT: Rgb = Rgb(235, 255, 252);
+const C_BREAK_A: Rgb = Rgb(46, 213, 175); // 薄荷青
+const C_BREAK_B: Rgb = Rgb(86, 207, 225); // 晴空蓝
 
-const C_LONG_A: Rgb = Rgb(192, 132, 252);   // 薰衣草紫
-const C_LONG_B: Rgb = Rgb(255, 158, 187);   // 樱花粉
-const C_LONG_TEXT: Rgb = Rgb(255, 240, 248);
+const C_LONG_A: Rgb = Rgb(192, 132, 252); // 薰衣草紫
+const C_LONG_B: Rgb = Rgb(255, 158, 187); // 樱花粉
 
-const C_PAUSE_A: Rgb = Rgb(255, 209, 102);  // 柔和琥珀
-const C_PAUSE_B: Rgb = Rgb(168, 218, 220);  // 浅灰蓝
+const C_PAUSE_A: Rgb = Rgb(255, 209, 102); // 柔和琥珀
+const C_PAUSE_B: Rgb = Rgb(168, 218, 220); // 浅灰蓝
 
-const C_GREEN: Rgb = Rgb(110, 231, 183);    // 翡翠绿
-const C_RED: Rgb = Rgb(255, 118, 118);      // 亮珊瑚红
-const C_CYAN: Rgb = Rgb(103, 232, 249);     // 亮青色
+const C_GREEN: Rgb = Rgb(110, 231, 183); // 翡翠绿
+const C_RED: Rgb = Rgb(255, 118, 118); // 亮珊瑚红
+const C_CYAN: Rgb = Rgb(103, 232, 249); // 亮青色
+
+// 标题图标必须是宽度为 2 的标准 emoji。带 VS16 的 ☀️ 会被终端按 2 列渲染，
+// 而宽度计算按 1 列，导致顶边多出一列、与右侧竖线错开。
+const ICON_FOCUS: &str = "🌞";
+const ICON_SHORT_BREAK: &str = "🌿";
+const ICON_LONG_BREAK: &str = "🌸";
 
 const RAINBOW_RGB: [Rgb; 6] = [
     Rgb(255, 123, 123),
@@ -72,10 +75,6 @@ const RAINBOW_RGB: [Rgb; 6] = [
     Rgb(147, 197, 253),
     Rgb(216, 180, 254),
 ];
-
-fn paint(text: impl std::fmt::Display, style: &str) -> String {
-    format!("{style}{text}{RESET}")
-}
 
 fn paint_rgb(text: impl std::fmt::Display, color: Rgb, bold: bool) -> String {
     if bold {
@@ -155,7 +154,7 @@ fn fit_segments(
         let padding = width - left_width - right_width;
         format!("{left_styled}{}{right_styled}", " ".repeat(padding))
     } else if left_width <= width {
-        left_styled.to_string()
+        left_plain.to_string()
     } else {
         clip(&format!("{left_plain} {right_plain}"), width)
     }
@@ -166,15 +165,6 @@ fn fit_plain_styled(plain: &str, styled: &str, width: usize) -> String {
         styled.to_string()
     } else {
         clip(plain, width)
-    }
-}
-
-fn pad_to_width(plain: &str, styled: &str, target_width: usize) -> String {
-    let w = width_of(plain);
-    if w >= target_width {
-        fit_plain_styled(plain, styled, target_width)
-    } else {
-        format!("{styled}{}", " ".repeat(target_width - w))
     }
 }
 
@@ -193,8 +183,9 @@ fn box_row(inner_plain: &str, inner_styled: &str, box_width: usize, border_color
     }
     let inner_w = box_width - 4;
     let w = width_of(inner_styled);
-    let content = if w >= inner_w {
-        inner_styled.to_string()
+    let content = if w > inner_w {
+        // 内容超宽时截断，保证边框不被挤出终端宽度
+        fit_plain_styled(inner_plain, inner_styled, inner_w)
     } else {
         format!("{inner_styled}{}", " ".repeat(inner_w - w))
     };
@@ -213,8 +204,12 @@ fn box_top(title_plain: &str, title_styled: &str, box_width: usize, border_color
     }
     let inner_w = box_width - 2;
     if title_w + 2 <= inner_w {
-        let right_dashes = inner_w - title_w - 2;
-        format!("{b}╭─{RESET}{title_styled}{b}{}╮{RESET}", "─".repeat(right_dashes))
+        // 合计宽度：╭(1) + ─(1) + 标题 + 虚线段 + ╮(1) = box_width
+        let right_dashes = inner_w - title_w - 1;
+        format!(
+            "{b}╭─{RESET}{title_styled}{b}{}╮{RESET}",
+            "─".repeat(right_dashes)
+        )
     } else {
         format!("{b}╭{}╮{RESET}", "─".repeat(inner_w))
     }
@@ -337,7 +332,9 @@ impl Form {
             return true;
         }
         let Ok(value) = self.digits.parse::<u64>() else {
-            self.error = Some(format!("请输入 {MIN_MINUTES} 到 {MAX_MINUTES} 之间的分钟数"));
+            self.error = Some(format!(
+                "请输入 {MIN_MINUTES} 到 {MAX_MINUTES} 之间的分钟数"
+            ));
             return false;
         };
         if !(MIN_MINUTES..=MAX_MINUTES).contains(&value) {
@@ -360,7 +357,8 @@ impl Form {
         if !self.commit_digits() {
             return;
         }
-        let next = (self.current_val() as i64 + delta).clamp(MIN_MINUTES as i64, MAX_MINUTES as i64);
+        let next =
+            (self.current_val() as i64 + delta).clamp(MIN_MINUTES as i64, MAX_MINUTES as i64);
         *self.current_mut() = next as u64;
         self.error = None;
     }
@@ -434,7 +432,7 @@ pub fn form_lines(form: &Form, width: usize) -> Vec<String> {
     let now_ms = now_millis();
     let b = breath_factor(now_ms, 2400.0);
     let accent = C_FOCUS_A.lerp(C_FOCUS_B, b);
-    let card_w = width.min(54);
+    let card_w = width.saturating_sub(1).min(54);
 
     let mut lines = Vec::new();
     lines.push(String::new());
@@ -588,7 +586,14 @@ fn pulse_orb(now_ms: i64, paused: bool) -> &'static str {
     ["✦", "✧", "✶", "✧"][idx]
 }
 
-fn smooth_bar(percent: f64, bar_width: usize, c1: Rgb, c2: Rgb, now_ms: i64, paused: bool) -> String {
+fn smooth_bar(
+    percent: f64,
+    bar_width: usize,
+    c1: Rgb,
+    c2: Rgb,
+    now_ms: i64,
+    paused: bool,
+) -> String {
     if bar_width == 0 {
         return String::new();
     }
@@ -659,7 +664,6 @@ fn progress_line(app: &App, now: Instant, width: usize) -> String {
 #[derive(Clone, Copy)]
 enum ItemStyle {
     Normal,
-    Muted,
     Error,
     Rainbow,
 }
@@ -725,7 +729,6 @@ fn numbered_lines(
             let head_styled = paint_rgb(head, C_MUTED, false);
             let body_styled = match style {
                 ItemStyle::Normal => paint_rgb(&segment, C_WHITE, false),
-                ItemStyle::Muted => paint_rgb(&segment, C_MUTED, false),
                 ItemStyle::Error => paint_rgb(&segment, C_RED, false),
                 ItemStyle::Rainbow => rainbow_blink(&segment, now_ms),
             };
@@ -738,7 +741,13 @@ fn note_item_lines(app: &App, width: usize, now_ms: i64) -> Vec<String> {
     if app.note_view == NoteView::Summary {
         let mut out = Vec::new();
         for (idx, point) in app.summary.iter().enumerate() {
-            out.extend(numbered_lines(idx + 1, point, ItemStyle::Normal, width, now_ms));
+            out.extend(numbered_lines(
+                idx + 1,
+                point,
+                ItemStyle::Normal,
+                width,
+                now_ms,
+            ));
         }
         if app.has_pending_notes() {
             let idx = out.len() + 1;
@@ -761,7 +770,11 @@ fn note_item_lines(app: &App, width: usize, now_ms: i64) -> Vec<String> {
             ));
         }
         if out.is_empty() {
-            return vec![paint_rgb("  暂无随记，专注时按 N 随时记录灵感", C_MUTED, false)];
+            return vec![paint_rgb(
+                "  暂无随记，专注时按 N 随时记录灵感",
+                C_MUTED,
+                false,
+            )];
         }
         return out;
     }
@@ -770,8 +783,14 @@ fn note_item_lines(app: &App, width: usize, now_ms: i64) -> Vec<String> {
         return vec![paint_rgb("  暂无原始随记", C_MUTED, false)];
     }
     let mut out = Vec::new();
-    for (idx, note) in app.notes.iter().enumerate() {
-        out.extend(numbered_lines(idx + 1, &note.text, ItemStyle::Normal, width, now_ms));
+    for note in &app.notes {
+        out.extend(numbered_lines(
+            note.seq as usize,
+            &note.text,
+            ItemStyle::Normal,
+            width,
+            now_ms,
+        ));
     }
     out
 }
@@ -801,9 +820,11 @@ fn note_layout(app: &App, width: usize, height: usize, now_ms: i64) -> Option<No
         "{sum_tab}{DIM}│{RESET}{raw_tab}  {}",
         paint_rgb("←→ 切换", C_MUTED, false)
     );
-    let header = fit_plain_styled(header_plain, &header_styled, width);
-    let items = note_item_lines(app, width, now_ms);
-    let available = height.saturating_sub(11).max(1);
+    let header = fit_plain_styled(header_plain, &header_styled, width.saturating_sub(1));
+    let items = note_item_lines(app, width.saturating_sub(1), now_ms);
+    // 卡片 5 行 + 可能的提示横幅 + 可能的告警 + 列表标题 + 底部快捷键提示
+    let reserved = 7 + usize::from(app.banner.is_some()) + usize::from(app.warn.is_some());
+    let available = height.saturating_sub(reserved).max(1);
     let max_scroll = items.len().saturating_sub(available);
     Some(NoteLayout {
         header,
@@ -818,9 +839,13 @@ pub fn max_note_scroll(app: &App, width: usize, height: usize) -> usize {
         .unwrap_or(0)
 }
 
-fn hint_line(app: &App, max_scroll: usize) -> String {
+fn hint_line(app: &App, max_scroll: usize, width: usize) -> String {
     let mut parts = vec![
-        if app.is_paused() { "Space 继续" } else { "Space 暂停" },
+        if app.is_paused() {
+            "Space 继续"
+        } else {
+            "Space 暂停"
+        },
         "N 记一笔",
     ];
     if app.is_break() {
@@ -833,13 +858,27 @@ fn hint_line(app: &App, max_scroll: usize) -> String {
         }
     }
     parts.push("Q 结束");
-    paint_rgb(&format!(" {}", parts.join("  ·  ")), C_MUTED, false)
+    let plain = format!(" {}", parts.join("  ·  "));
+    fit_plain_styled(
+        &plain,
+        &paint_rgb(&plain, C_MUTED, false),
+        width.saturating_sub(1),
+    )
 }
 
 fn note_input_line(text: &str, cursor: usize, width: usize) -> String {
     let prefix = " ✎ 随记 › ";
+    let hint = "  (Enter 保存 / Esc 取消)";
     let prefix_w = width_of(prefix);
-    let avail = width.saturating_sub(prefix_w + 1).max(1);
+    // 宽度不足时省略末尾提示，避免整行超过终端宽度、触发换行并把后续重绘顶下去。
+    let hint = if width > prefix_w + width_of(hint) + 16 {
+        hint
+    } else {
+        ""
+    };
+    let hint_w = width_of(hint);
+    // 留出 2 列余量：整行恰好铺满时，部分终端的延迟换行会吃掉最后一个字符。
+    let avail = width.saturating_sub(prefix_w + hint_w + 2).max(1);
     let chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
 
@@ -872,67 +911,121 @@ fn note_input_line(text: &str, cursor: usize, width: usize) -> String {
         paint_rgb(&before, C_WHITE, false),
         paint_rgb("▏", C_FOCUS_A, true),
         paint_rgb(&after, C_WHITE, false),
-        paint_rgb("  (Enter 保存 / Esc 取消)", C_MUTED, false),
+        paint_rgb(hint, C_MUTED, false),
     )
 }
 
 fn stats_line(app: &App, now: Instant, width: usize) -> String {
     let total_focus = fmt_duration(app.focus_secs);
     let pause_total = fmt_duration(app.displayed_paused_total(now));
-    let mut left_plain = format!(
-        " 🍅 已完成 {} 轮  ·  ⏱ 累计专注 {}  ·  ⏸ 暂停 {} 次 ({})",
-        app.focus_completed, total_focus, app.pause_count, pause_total
-    );
-    let mut left_styled = format!(
-        " {} {} {}  ·  {} {}  ·  {} {} 次 ({})",
-        paint_rgb("🍅", C_FOCUS_A, false),
-        paint_rgb(app.focus_completed, C_WHITE, true),
-        paint_rgb("轮", C_MUTED, false),
-        paint_rgb("累计专注", C_MUTED, false),
-        paint_rgb(&total_focus, C_GREEN, true),
-        paint_rgb("暂停", C_MUTED, false),
-        paint_rgb(app.pause_count, C_WHITE, false),
-        paint_rgb(&pause_total, C_MUTED, false),
-    );
-    if let Some(ind) = app.pause_indicator(now) {
-        let anim_plain = format!(" +{}s", ind.remaining.as_secs());
-        left_plain.push_str(&anim_plain);
-        left_styled.push_str(&paint_rgb(&anim_plain, C_PAUSE_A, true));
+    // 按段拼装，窄终端下去掉放不下的整段，而不是把内容截成半个词。
+    let segments = [
+        (
+            format!(" 🍅 {} 轮", app.focus_completed),
+            format!(
+                " {} {} {}",
+                paint_rgb("🍅", C_FOCUS_A, false),
+                paint_rgb(app.focus_completed, C_WHITE, true),
+                paint_rgb("轮", C_MUTED, false)
+            ),
+        ),
+        (
+            format!("  ·  累计专注 {total_focus}"),
+            format!(
+                "  ·  {} {}",
+                paint_rgb("累计专注", C_MUTED, false),
+                paint_rgb(&total_focus, C_GREEN, true)
+            ),
+        ),
+        (
+            format!("  ·  暂停 {} 次 ({})", app.pause_count, pause_total),
+            format!(
+                "  ·  {} {} 次 ({})",
+                paint_rgb("暂停", C_MUTED, false),
+                paint_rgb(app.pause_count, C_WHITE, false),
+                paint_rgb(&pause_total, C_MUTED, false)
+            ),
+        ),
+    ];
+
+    let mut plain = String::new();
+    let mut styled = String::new();
+    for (index, (piece_plain, piece_styled)) in segments.into_iter().enumerate() {
+        if index > 0 && width_of(&plain) + width_of(&piece_plain) > width {
+            break;
+        }
+        plain.push_str(&piece_plain);
+        styled.push_str(&piece_styled);
     }
-    fit_plain_styled(&left_plain, &left_styled, width)
+
+    if let Some(ind) = app.pause_indicator(now) {
+        let anim_plain = format!(" +{}", fmt_duration(ind.remaining));
+        if width_of(&plain) + width_of(&anim_plain) <= width {
+            let anim_styled = if ind.faded {
+                format!("{DIM}{}{RESET}", paint_rgb(&anim_plain, C_MUTED, false))
+            } else {
+                paint_rgb(&anim_plain, C_PAUSE_A, true)
+            };
+            plain.push_str(&anim_plain);
+            styled.push_str(&anim_styled);
+        }
+    }
+    fit_plain_styled(&plain, &styled, width)
 }
 
 pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> Vec<String> {
     let now_ms = now_millis();
-    let (c1, c2, accent) = theme_colors(app, now_ms);
+    let (_, c2, accent) = theme_colors(app, now_ms);
     let orb = pulse_orb(now_ms, app.is_paused());
 
     let (phase_icon, phase_name, mood_text) = if app.is_paused() {
-        ("⏸", "已暂停", "深呼吸，准备好了随时按 Space 继续")
+        ("", "已暂停", "深呼吸，准备好了随时按 Space 继续")
     } else {
         match app.phase.kind {
-            PhaseKind::Focus => ("☀️", "深度专注", "心无旁骛，沉浸在当下这一刻"),
-            PhaseKind::ShortBreak => ("🌿", "轻盈小憩", "离开屏幕远眺一下，喝口水吧"),
-            PhaseKind::LongBreak => ("🌸", "悠长放松", "太棒了！你刚完成了一整组专注循环"),
+            PhaseKind::Focus => (ICON_FOCUS, "深度专注", "心无旁骛，沉浸在当下这一刻"),
+            PhaseKind::ShortBreak => (ICON_SHORT_BREAK, "轻盈小憩", "离开屏幕远眺一下，喝口水吧"),
+            PhaseKind::LongBreak => (
+                ICON_LONG_BREAK,
+                "悠长放松",
+                "太棒了！你刚完成了一整组专注循环",
+            ),
         }
     };
 
     let clock = Local::now().format("%H:%M:%S").to_string();
-    let title_plain = format!(" {orb} {phase_icon} {phase_name} ");
-    let title_styled = format!(
-        " {} {} {} ",
-        paint_rgb(orb, c2, true),
-        phase_icon,
-        paint_rgb(phase_name, accent, true)
-    );
+    let title_plain = if phase_icon.is_empty() {
+        format!(" {orb} {phase_name} ")
+    } else {
+        format!(" {orb} {phase_icon} {phase_name} ")
+    };
+    let title_styled = if phase_icon.is_empty() {
+        format!(
+            " {} {} ",
+            paint_rgb(orb, c2, true),
+            paint_rgb(phase_name, accent, true)
+        )
+    } else {
+        format!(
+            " {} {} {} ",
+            paint_rgb(orb, c2, true),
+            phase_icon,
+            paint_rgb(phase_name, accent, true)
+        )
+    };
 
-    let card_w = width.min(72);
+    let card_w = width.saturating_sub(1).min(72);
     let mut lines = Vec::new();
     lines.push(box_top(&title_plain, &title_styled, card_w, accent));
 
     let sub_left = format!(" {mood_text}");
     let sub_right = format!("🕒 {clock} ");
-    let sub_plain = fit_segments(&sub_left, &sub_left, &sub_right, &sub_right, card_w.saturating_sub(4));
+    let sub_plain = fit_segments(
+        &sub_left,
+        &sub_left,
+        &sub_right,
+        &sub_right,
+        card_w.saturating_sub(4),
+    );
     let sub_styled = fit_segments(
         &sub_left,
         &paint_rgb(&sub_left, C_MUTED, false),
@@ -952,11 +1045,20 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
 
     lines.push(box_bottom(card_w, accent));
 
+    if let Some(banner) = app.banner_text(now) {
+        let plain = format!(" {banner}");
+        lines.push(fit_plain_styled(
+            &plain,
+            &paint_rgb(&plain, C_GREEN, true),
+            width.saturating_sub(1),
+        ));
+    }
+
     if let Some(warn) = &app.warn {
         lines.push(fit_plain_styled(
             &format!(" ⚠ {warn}"),
             &paint_rgb(format!(" ⚠ {warn}"), C_RED, false),
-            width,
+            width.saturating_sub(1),
         ));
     }
 
@@ -965,50 +1067,58 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
         lines.push(note_input_line(text, cursor, width));
     } else if let Some(layout) = note_layout(app, width, height, now_ms) {
         lines.push(layout.header);
-        let available = height.saturating_sub(lines.len() + 2).max(1);
+        let available = height.saturating_sub(lines.len() + 1).max(1);
         let start = app.note_scroll.min(layout.max_scroll);
         for item in layout.items.iter().skip(start).take(available) {
             lines.push(item.clone());
         }
-        lines.push(hint_line(app, layout.max_scroll));
+        lines.push(hint_line(app, layout.max_scroll, width));
     } else {
-        lines.push(hint_line(app, 0));
+        lines.push(hint_line(app, 0, width));
     }
 
-    let _ = c1;
     lines
 }
 
 pub fn summary_lines(app: &App) -> Vec<String> {
+    const INNER: usize = 40;
     let total_focus = fmt_duration(app.focus_secs);
     let pause_total = fmt_duration(app.displayed_paused_total(Instant::now()));
+    let border = |text: &str| paint_rgb(text, C_GREEN, false);
+    // 每行按显示宽度补齐，保证右边框对齐。
+    let row = |content: &str| {
+        let pad = INNER.saturating_sub(width_of(content));
+        format!(
+            "{}{content}{} {}",
+            border("│ "),
+            " ".repeat(pad),
+            border("│")
+        )
+    };
+
     let mut lines = Vec::new();
     lines.push(String::new());
-    lines.push(paint_rgb("╭──────────────────────────────────────────╮", C_GREEN, false));
-    lines.push(format!(
-        "{}  {}  {}",
-        paint_rgb("│", C_GREEN, false),
-        paint_rgb("🍅 今日专注成绩单 · 辛苦啦！", C_WHITE, true),
-        paint_rgb("          │", C_GREEN, false)
-    ));
-    lines.push(paint_rgb("├──────────────────────────────────────────┤", C_GREEN, false));
-    lines.push(format!(
-        "{}  完成番茄：{} 轮",
-        paint_rgb("│", C_GREEN, false),
+    lines.push(border(&format!("╭{}╮", "─".repeat(INNER + 2))));
+    lines.push(row(&paint_rgb(
+        "🍅 今日专注成绩单 · 辛苦啦！",
+        C_WHITE,
+        true,
+    )));
+    lines.push(border(&format!("├{}┤", "─".repeat(INNER + 2))));
+    lines.push(row(&format!(
+        "完成番茄：{} 轮",
         paint_rgb(app.focus_completed, C_FOCUS_B, true)
-    ));
-    lines.push(format!(
-        "{}  累计专注：{}",
-        paint_rgb("│", C_GREEN, false),
+    )));
+    lines.push(row(&format!(
+        "累计专注：{}",
         paint_rgb(&total_focus, C_GREEN, true)
-    ));
-    lines.push(format!(
-        "{}  暂停记录：{} 次（共 {}）",
-        paint_rgb("│", C_GREEN, false),
+    )));
+    lines.push(row(&format!(
+        "暂停记录：{} 次（共 {}）",
         paint_rgb(app.pause_count, C_WHITE, false),
         paint_rgb(&pause_total, C_MUTED, false)
-    ));
-    lines.push(paint_rgb("╰──────────────────────────────────────────╯", C_GREEN, false));
+    )));
+    lines.push(border(&format!("╰{}╯", "─".repeat(INNER + 2))));
     lines.push(String::new());
     lines
 }
@@ -1033,6 +1143,26 @@ mod tests {
             Box::new(DummySink),
             Instant::now(),
         )
+    }
+
+    fn plain(text: &str) -> String {
+        let mut out = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if next.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            out.push(ch);
+        }
+        out
     }
 
     #[test]
@@ -1103,9 +1233,151 @@ mod tests {
     }
 
     #[test]
-    fn note_input_line_keeps_cursor_visible() {
-        let line = note_input_line("这是一段很长的随记内容用于测试光标可见性", 20, 30);
-        assert!(line.contains("▏"));
+    fn note_input_line_stays_within_width() {
+        let long = "这是一个很长的输入内容，用来确认超出宽度时仍然能看到光标和末尾内容";
+        let total = long.chars().count();
+        for width in [30usize, 40, 60, 80, 120] {
+            for cursor in [0, total / 2, total] {
+                let line = note_input_line(long, cursor, width);
+                assert!(
+                    width_of(&line) < width,
+                    "width {width} cursor {cursor}: {}",
+                    plain(&line)
+                );
+                assert!(plain(&line).contains('▏'), "{}", plain(&line));
+            }
+        }
+        assert!(plain(&note_input_line("abc", 3, 80)).contains("Enter 保存"));
+        assert!(!plain(&note_input_line("abc", 3, 30)).contains("Enter 保存"));
+    }
+
+    #[test]
+    fn phase_icons_are_double_width() {
+        for icon in [ICON_FOCUS, ICON_SHORT_BREAK, ICON_LONG_BREAK] {
+            assert_eq!(width_of(icon), 2, "标题图标应为 2 列宽: {icon}");
+            assert!(!icon.contains('\u{fe0f}'), "不要用 VS16 变体: {icon}");
+        }
+    }
+
+    #[test]
+    fn card_rows_share_the_same_width() {
+        let form = Form::new();
+        for width in [40usize, 53, 54, 55, 72, 80, 120, 181] {
+            let lines = form_lines(&form, width);
+            let widths: Vec<usize> = lines.iter().skip(1).map(|line| width_of(line)).collect();
+            assert!(
+                widths.windows(2).all(|w| w[0] == w[1]),
+                "form {width}: {widths:?}"
+            );
+        }
+
+        let app = make_app(25, 5);
+        for width in [40usize, 53, 54, 55, 72, 80, 120, 181] {
+            let lines = dashboard_lines(&app, Instant::now(), width, 24);
+            let widths: Vec<usize> = lines.iter().take(5).map(|line| width_of(line)).collect();
+            assert!(
+                widths.windows(2).all(|w| w[0] == w[1]),
+                "dashboard {width}: {widths:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn layouts_stay_within_narrow_terminals() {
+        let form = Form::new();
+        for width in 20..=100 {
+            for line in form_lines(&form, width) {
+                assert!(
+                    width_of(&line) < width,
+                    "form width {width}: {}",
+                    plain(&line)
+                );
+            }
+        }
+
+        let mut app = make_app(25, 5);
+        app.warn = Some("AI 未启用：这是一段很长的告警信息，用来测试窄终端下的截断行为".into());
+        for width in 20..=100 {
+            for height in [8usize, 24] {
+                for line in dashboard_lines(&app, Instant::now(), width, height) {
+                    assert!(
+                        width_of(&line) < width,
+                        "dashboard width {width}: {}",
+                        plain(&line)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn summary_card_rows_are_aligned() {
+        let app = make_app(25, 5);
+        let lines = summary_lines(&app);
+        let widths: Vec<usize> = lines
+            .iter()
+            .filter(|line| plain(line).starts_with('│') || plain(line).starts_with('╭'))
+            .map(|line| width_of(line))
+            .collect();
+        assert!(widths.len() >= 5, "{widths:?}");
+        assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+        assert!(
+            lines
+                .iter()
+                .filter(|line| plain(line).starts_with('│'))
+                .all(|line| plain(line).ends_with('│'))
+        );
+    }
+
+    #[test]
+    fn stats_line_shows_pause_countdown() {
+        let t0 = Instant::now();
+        let mut app = make_app(25, 5);
+        app.toggle_pause(t0);
+        let line = stats_line(&app, t0 + Duration::from_secs(65), 100);
+        assert!(width_of(&line) <= 100);
+        assert!(plain(&line).contains("+01:05"), "{}", plain(&line));
+
+        app.toggle_pause(t0 + Duration::from_secs(65));
+        let faded = stats_line(
+            &app,
+            t0 + Duration::from_secs(65) + Duration::from_millis(900),
+            100,
+        );
+        assert!(plain(&faded).contains("+00:00"), "{}", plain(&faded));
+        let gone = stats_line(
+            &app,
+            t0 + Duration::from_secs(65) + Duration::from_secs(2),
+            100,
+        );
+        assert!(!plain(&gone).contains('+'), "{}", plain(&gone));
+    }
+
+    #[test]
+    fn break_dashboard_fits_height_and_reaches_last_note() {
+        let mut app = make_app(1, 5);
+        let t0 = Instant::now();
+        app.tick(t0 + Duration::from_secs(60));
+        assert!(app.is_break());
+        for i in 0..30 {
+            app.notes.push(crate::app::Note {
+                seq: i + 1,
+                id: format!("n{i}"),
+                text: format!("测试随记条目 {i}"),
+                state: crate::app::NoteState::Done,
+            });
+        }
+        app.note_view = NoteView::Original;
+        let max_s = max_note_scroll(&app, 80, 24);
+        app.note_scroll = max_s;
+        let lines = dashboard_lines(&app, t0 + Duration::from_secs(61), 80, 24);
+        assert!(lines.len() <= 24, "{}", lines.len());
+        let joined = lines
+            .iter()
+            .map(|line| plain(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("测试随记条目 29"), "{joined}");
     }
 
     #[test]

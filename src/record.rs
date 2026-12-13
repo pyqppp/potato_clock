@@ -19,14 +19,6 @@ pub enum PhaseKind {
 }
 
 impl PhaseKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Focus => "专注",
-            Self::ShortBreak => "短休息",
-            Self::LongBreak => "长休息",
-        }
-    }
-
     pub fn is_focus(self) -> bool {
         matches!(self, Self::Focus)
     }

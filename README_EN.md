@@ -12,9 +12,9 @@ cargo run --release
 
 Startup settings:
 
-- Up/Down switch fields; Left/Right adjust by 1 minute; Shift + Left/Right adjust by 5 minutes
+- Up/Down or Tab switch fields; Left/Right adjust by 1 minute
 - Type digits to enter minutes; Backspace deletes
-- Enter starts; q quits
+- Enter starts; q or Ctrl+C quits
 
 During a run:
 
