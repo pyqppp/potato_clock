@@ -1,0 +1,10 @@
+# 复制到 ~/Library/Application Support/potato_clock/config.toml 后填入自己的 api_key。
+# 也可用 POTATO_CLOCK_CONFIG 指定配置文件路径，或用 POTATO_CLOCK_API_KEY 覆盖 api_key。
+[ai]
+base_url = "https://api.deepseek.com/v1"
+api_key = "sk-..."
+model = "deepseek-flash"
+reasoning_effort = "high"
+timeout_secs = 30
+max_tokens = 4000
+temperature = 0.2
