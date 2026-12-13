@@ -24,15 +24,17 @@ fn run() -> io::Result<()> {
     loop {
         let (width, height) = ui::terminal_size();
         renderer.draw(&ui::form_lines(&form, width), width, height)?;
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                match ui::handle_form_key(&mut form, key) {
-                    ui::FormAction::Start => break,
-                    ui::FormAction::Quit => return Ok(()),
-                    ui::FormAction::Continue => {}
+        if event::poll(Duration::from_millis(80))? {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    match ui::handle_form_key(&mut form, key) {
+                        ui::FormAction::Start => break,
+                        ui::FormAction::Quit => return Ok(()),
+                        ui::FormAction::Continue => {}
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -64,7 +66,7 @@ fn run() -> io::Result<()> {
             break;
         }
 
-        if event::poll(Duration::from_millis(100))? {
+        if event::poll(Duration::from_millis(60))? {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     if application.is_note_input() {
