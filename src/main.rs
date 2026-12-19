@@ -40,10 +40,19 @@ fn run() -> io::Result<()> {
         }
     }
 
-    let sink = record::FileSink::new(record::data_dir().join("sessions.jsonl"))?;
+    let data_dir = record::data_dir();
+    let state = record::load_state(&data_dir);
+    let initial_summary = state.summary.clone();
+    let sink = record::ArchiveSink::new(&data_dir)?;
     let settings = app::Settings::from_minutes(form.focus_min, form.break_min);
-    let summarizer = ai::Summarizer::from_default_config();
-    let mut application = app::App::new(settings, Box::new(sink), Instant::now());
+    let summarizer = ai::Summarizer::from_default_config_with_summary(initial_summary);
+    let mut application = app::App::with_state(
+        settings,
+        Box::new(sink),
+        state,
+        Some(data_dir),
+        Instant::now(),
+    );
     if let Some(err) = summarizer.load_error() {
         application.warn = Some(format!("AI 未启用：{err}"));
     }
@@ -77,6 +86,10 @@ fn run() -> io::Result<()> {
             renderer.reset();
             renderer.draw(&after_lines, width, height)?;
             last_lines = after_lines;
+        } else if application.show_stats {
+            let lines = ui::stats_page_lines(&application, width, height);
+            renderer.draw(&lines, width, height)?;
+            last_lines = lines;
         } else {
             let lines = ui::dashboard_lines(&application, now, width, height);
             renderer.draw(&lines, width, height)?;
@@ -91,6 +104,8 @@ fn run() -> io::Result<()> {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     if application.is_note_input() {
                         handle_input_key(&mut application, &summarizer, key);
+                    } else if application.show_stats {
+                        handle_stats_key(&mut application, key, width, height);
                     } else {
                         handle_running_key(&mut application, &summarizer, key, width, height);
                     }
@@ -100,13 +115,67 @@ fn run() -> io::Result<()> {
         }
     }
 
-    let (width, height) = ui::terminal_size();
-    let summary = ui::center_block(ui::summary_lines(&application), width, height);
+    // 退出复盘页：展示本次与今日统计，支持切换查看 AI 提炼与原始随记后再退出。
+    application.note_scroll = 0;
     renderer.reset();
-    renderer.draw(&summary, width, height)?;
+    loop {
+        while let Some(outcome) = summarizer.try_recv() {
+            application.apply_note_outcome(outcome);
+        }
+        let (width, height) = ui::terminal_size();
+        let review = ui::review_lines(&application, width, height);
+        renderer.draw(&review, width, height)?;
+        if event::poll(Duration::from_millis(80))? {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+                    KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Enter | KeyCode::Esc => {
+                        break;
+                    }
+                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
+                    KeyCode::Left | KeyCode::Right => application.toggle_note_view(),
+                    KeyCode::Up => {
+                        let max_scroll = ui::max_secondary_scroll(&application, width, height, 9);
+                        application.scroll_notes(true, max_scroll);
+                    }
+                    KeyCode::Down => {
+                        let max_scroll = ui::max_secondary_scroll(&application, width, height, 9);
+                        application.scroll_notes(false, max_scroll);
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
     let mut out = io::stdout().lock();
     write!(out, "\r\n")?;
     out.flush()
+}
+
+fn handle_stats_key(
+    application: &mut app::App,
+    key: crossterm::event::KeyEvent,
+    width: usize,
+    height: usize,
+) {
+    let now = Instant::now();
+    match key.code {
+        KeyCode::Char('s') | KeyCode::Char('S') | KeyCode::Esc => application.toggle_stats(),
+        KeyCode::Char('q') | KeyCode::Char('Q') => application.quit_now(now),
+        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            application.quit_now(now);
+        }
+        KeyCode::Left | KeyCode::Right => application.toggle_note_view(),
+        KeyCode::Up => {
+            let max_scroll = ui::max_secondary_scroll(application, width, height, 5);
+            application.scroll_notes(true, max_scroll);
+        }
+        KeyCode::Down => {
+            let max_scroll = ui::max_secondary_scroll(application, width, height, 5);
+            application.scroll_notes(false, max_scroll);
+        }
+        _ => {}
+    }
 }
 
 fn handle_input_key(
@@ -150,6 +219,7 @@ fn handle_running_key(
     match key.code {
         KeyCode::Char(' ') => application.toggle_pause(now),
         KeyCode::Char('n') | KeyCode::Char('N') => application.begin_note_input(now),
+        KeyCode::Char('s') | KeyCode::Char('S') => application.toggle_stats(),
         KeyCode::Char('q') | KeyCode::Char('Q') => application.quit_now(now),
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
             application.quit_now(now);

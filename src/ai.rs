@@ -143,15 +143,15 @@ pub struct Summarizer {
 }
 
 impl Summarizer {
-    pub fn from_default_config() -> Self {
+    pub fn from_default_config_with_summary(initial: Vec<String>) -> Self {
         let path = config_path();
         match load_config(&path) {
-            Ok(config) => Self::new(Some(config), None),
-            Err(err) => Self::new(None, Some(err)),
+            Ok(config) => Self::new(Some(config), None, initial),
+            Err(err) => Self::new(None, Some(err), initial),
         }
     }
 
-    fn new(config: Option<AiConfig>, load_error: Option<String>) -> Self {
+    fn new(config: Option<AiConfig>, load_error: Option<String>, initial: Vec<String>) -> Self {
         let (job_tx, job_rx) = mpsc::channel::<Job>();
         let (out_tx, out_rx) = mpsc::channel::<Outcome>();
         let model = config
@@ -169,7 +169,7 @@ impl Summarizer {
             .name("potato-clock-summary".to_string())
             .spawn(move || {
                 // 工作线程持有当前完整总结，后续请求都基于它做修订。
-                let mut current: Vec<String> = Vec::new();
+                let mut current: Vec<String> = initial;
                 while let Ok(job) = job_rx.recv() {
                     let result = match &worker_config {
                         Some(config) => summarize(config, &current, &job.text),

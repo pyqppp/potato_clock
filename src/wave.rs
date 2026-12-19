@@ -7,9 +7,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FPS: f64 = 60.0;
 
-const ENTER: f64 = 1.05;
-const HOLD: f64 = 0.60;
-const EXIT: f64 = 0.85;
+const ENTER: f64 = 0.72;
+const HOLD: f64 = 0.43;
+const EXIT: f64 = 0.65;
 const TOTAL: f64 = ENTER + HOLD + EXIT;
 
 /// 轻量 xorshift 随机数，避免为动效引入额外依赖。
@@ -242,11 +242,11 @@ pub fn play(
             let wave = ((u - v) * 4.8 + elapsed * 2.2).sin();
             let hue = (0.85 * (u + v) + 0.06 * wave - elapsed * 0.38 + b.hue_jitter * 0.03)
                 .rem_euclid(1.0);
-            // 用 HSL 提高明度，避免蓝紫区域出现偏暗的色块。
-            let sat = (0.86 + 0.08 * b.sat_jitter).clamp(0.76, 0.95);
+            // 柔和糖果/粉彩色系，贴合主界面的暖橙、薄荷青与薰衣草紫，降低对比度。
+            let sat = (0.58 + 0.08 * b.sat_jitter).clamp(0.48, 0.68);
             let light =
-                (0.65 + 0.045 * b.light_jitter + 0.02 * (elapsed * 4.6 + b.pulse_phase).sin())
-                    .clamp(0.59, 0.72);
+                (0.76 + 0.04 * b.light_jitter + 0.018 * (elapsed * 4.2 + b.pulse_phase).sin())
+                    .clamp(0.70, 0.82);
 
             let mut rgb = hsl_to_rgb(hue, sat, light);
             if entering {

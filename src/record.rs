@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -107,6 +108,166 @@ pub struct NoteUpdate {
     pub updated_at: DateTime<Local>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DailyStats {
+    #[serde(default)]
+    pub focus_completed: u32,
+    #[serde(default)]
+    pub break_completed: u32,
+    #[serde(default)]
+    pub focus_secs: u64,
+    #[serde(default)]
+    pub break_secs: u64,
+    #[serde(default)]
+    pub paused_secs: u64,
+    #[serde(default)]
+    pub pause_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct AppState {
+    #[serde(default = "default_state_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub summary: Vec<String>,
+    /// 按 YYYY-MM-DD 索引的每日统计。
+    #[serde(default)]
+    pub daily: BTreeMap<String, DailyStats>,
+}
+
+fn default_state_version() -> u32 {
+    1
+}
+
+impl AppState {
+    pub fn today_key() -> String {
+        Local::now().format("%Y-%m-%d").to_string()
+    }
+
+    pub fn today(&self) -> DailyStats {
+        self.daily
+            .get(&Self::today_key())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn totals(&self) -> DailyStats {
+        let mut total = DailyStats::default();
+        for day in self.daily.values() {
+            total.focus_completed += day.focus_completed;
+            total.break_completed += day.break_completed;
+            total.focus_secs += day.focus_secs;
+            total.break_secs += day.break_secs;
+            total.paused_secs += day.paused_secs;
+            total.pause_count += day.pause_count;
+        }
+        total
+    }
+
+    pub fn record_phase(&mut self, record: &SessionRecord) {
+        let date = record.ended_at.format("%Y-%m-%d").to_string();
+        let entry = self.daily.entry(date).or_default();
+        if record.kind.is_focus() {
+            entry.focus_secs += record.actual_secs;
+            if record.completed {
+                entry.focus_completed += 1;
+            }
+        } else {
+            entry.break_secs += record.actual_secs;
+            if record.completed {
+                entry.break_completed += 1;
+            }
+        }
+        entry.paused_secs += record.paused_secs;
+    }
+
+    pub fn record_pause_count(&mut self, date: &str, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let entry = self.daily.entry(date.to_string()).or_default();
+        entry.pause_count += count;
+    }
+
+    pub fn set_summary(&mut self, summary: Vec<String>) {
+        self.summary = summary;
+    }
+}
+
+pub fn state_path(dir: &Path) -> PathBuf {
+    dir.join("state.json")
+}
+
+pub fn legacy_jsonl_path(dir: &Path) -> PathBuf {
+    dir.join("sessions.jsonl")
+}
+
+pub fn monthly_log_path(dir: &Path, at: &DateTime<Local>) -> PathBuf {
+    dir.join("logs")
+        .join(format!("{}.jsonl", at.format("%Y-%m")))
+}
+
+/// 读取 state.json；若不存在则尝试从旧版 sessions.jsonl 迁移汇总。
+pub fn load_state(dir: &Path) -> AppState {
+    let path = state_path(dir);
+    if let Ok(text) = fs::read_to_string(&path)
+        && let Ok(state) = serde_json::from_str::<AppState>(&text)
+    {
+        return state;
+    }
+    let legacy = legacy_jsonl_path(dir);
+    if let Ok(text) = fs::read_to_string(&legacy) {
+        let migrated = migrate_from_jsonl(&text);
+        let _ = save_state(dir, &migrated);
+        return migrated;
+    }
+    AppState {
+        version: 1,
+        ..AppState::default()
+    }
+}
+
+pub fn save_state(dir: &Path, state: &AppState) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = state_path(dir);
+    let tmp = dir.join("state.json.tmp");
+    let text = serde_json::to_string_pretty(state).map_err(io::Error::other)?;
+    fs::write(&tmp, text)?;
+    fs::rename(tmp, path)
+}
+
+fn migrate_from_jsonl(text: &str) -> AppState {
+    let mut state = AppState {
+        version: 1,
+        ..AppState::default()
+    };
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let rtype = value
+            .get("record_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("phase");
+        match rtype {
+            "phase" => {
+                if let Ok(record) = serde_json::from_value::<SessionRecord>(value) {
+                    state.record_phase(&record);
+                }
+            }
+            "note_update" => {
+                if let Ok(update) = serde_json::from_value::<NoteUpdate>(value)
+                    && update.status == NoteStatus::Done
+                {
+                    state.set_summary(update.points);
+                }
+            }
+            _ => {}
+        }
+    }
+    state
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum JournalEvent {
     Phase(SessionRecord),
@@ -140,10 +301,12 @@ pub trait SessionSink {
     fn write(&mut self, event: JournalEvent) -> io::Result<()>;
 }
 
+#[cfg(test)]
 pub struct FileSink {
     path: PathBuf,
 }
 
+#[cfg(test)]
 impl FileSink {
     pub fn new(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref().to_path_buf();
@@ -167,12 +330,48 @@ impl FileSink {
     }
 }
 
+#[cfg(test)]
 impl SessionSink for FileSink {
     fn write(&mut self, event: JournalEvent) -> io::Result<()> {
         match event {
             JournalEvent::Phase(record) => self.append(&record),
             JournalEvent::Note(record) => self.append(&record),
             JournalEvent::NoteUpdate(record) => self.append(&record),
+        }
+    }
+}
+
+/// 按月归档的 JSONL 存储（logs/YYYY-MM.jsonl）。
+pub struct ArchiveSink {
+    dir: PathBuf,
+}
+
+impl ArchiveSink {
+    pub fn new(dir: impl AsRef<Path>) -> io::Result<Self> {
+        let dir = dir.as_ref().to_path_buf();
+        fs::create_dir_all(dir.join("logs"))?;
+        Ok(Self { dir })
+    }
+
+    fn append_at<T: Serialize>(&self, at: &DateTime<Local>, value: &T) -> io::Result<()> {
+        let path = monthly_log_path(&self.dir, at);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let line = serde_json::to_string(value).map_err(io::Error::other)?;
+        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+        file.write_all(line.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.flush()
+    }
+}
+
+impl SessionSink for ArchiveSink {
+    fn write(&mut self, event: JournalEvent) -> io::Result<()> {
+        match event {
+            JournalEvent::Phase(record) => self.append_at(&record.ended_at, &record),
+            JournalEvent::Note(record) => self.append_at(&record.created_at, &record),
+            JournalEvent::NoteUpdate(record) => self.append_at(&record.updated_at, &record),
         }
     }
 }

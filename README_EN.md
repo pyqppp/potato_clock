@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-A terminal Pomodoro timer. Choose focus and break durations at startup, then let it loop. During focus or a break, press `n` to jot down a note or question; AI condenses it into points, and breaks show a numbered list. Every phase and every note is appended to a local JSONL file.
+A terminal Pomodoro timer. Choose focus and break durations at startup, then let it loop. During focus or a break, press `n` to jot down a note or question; AI condenses it into points, and breaks show a numbered list. Event logs are appended to monthly JSONL files, while the AI summary and daily statistics persist in a local state file.
 
 ## Run
 
@@ -19,12 +19,13 @@ Startup settings:
 During a run:
 
 - Space pauses / resumes
-- `n` records a note or question; input pauses the timer automatically, Enter saves and resumes, Esc cancels
+- `n` records a note (supports adding, merging, and deleting existing to-dos); input pauses the timer automatically, Enter saves and resumes, Esc cancels
+- `s` opens the "Statistics & Notes" secondary page to view today's and cumulative focus statistics and the persistent AI to-do list; press `S` or `Esc` to return to the timer
+- `q` ends the current phase and enters the exit review page (the record is marked incomplete); the review page shows current and today's statistics, Left/Right switch between the AI summary and original notes, Up/Down scroll, and `Q` / `Enter` / `Esc` confirms exit
 - While typing, Left/Right move the cursor, Home / End jump to the start / end, Delete removes the character at the cursor; the line scrolls horizontally when the text is wider than the terminal
 - A single note is limited to 500 characters
 - Pause time accumulates across phases; while paused, a yellow `+mm:ss` timer appears on the right, then counts down and merges into the total when you resume
 - A pause counts as one pause only if it lasts at least 30 seconds; shorter pauses still add time. Pauses caused by `n` input count too
-- `q` ends the current phase and exits (the record is marked incomplete)
 - After every 4 focus sessions comes a long break; long break duration = focus + break
 - When a phase ends naturally, a full-screen rainbow wave of color blocks sweeps from top-left to bottom-right and then clears to reveal the next screen; a system alert sound plays once (Bottle when focus starts, Blow when a break starts, via `afplay` on macOS, falling back to the terminal bell if playback fails or on other platforms) and a macOS notification is sent
 - The setup, timer, break, and exit summary screens are all centered horizontally and vertically in the terminal
@@ -68,17 +69,21 @@ AI only organizes content: it condenses information into short points and turns 
 
 ## Records
 
-Default path:
+Default data directory:
 
 ```
-~/Library/Application Support/potato_clock/sessions.jsonl
+~/Library/Application Support/potato_clock/
 ```
 
-Set `POTATO_CLOCK_DATA_DIR` to use another directory. The file is append-only: one JSON object per line, existing lines are never rewritten.
+Set `POTATO_CLOCK_DATA_DIR` to use another directory. The directory contains:
+
+- `logs/YYYY-MM.jsonl`: event logs archived by the month in which the event occurred, append-only, one JSON object per line, existing lines are never rewritten.
+- `state.json`: persistent state holding the full AI-maintained summary list and per-day statistics (completed focus/break counts, focus/break seconds, paused seconds, and pause count). The overview page and exit review page read today's and cumulative statistics from it, and the next run continues revising the saved summary.
+- Legacy `sessions.jsonl`: the single-file log used by older versions. New versions no longer append to it; if `state.json` is missing but `sessions.jsonl` exists, startup aggregates daily statistics and the last AI summary from it into `state.json`, keeping the original file.
 
 Focus phases whose actual net focus time is under 5 minutes are not written; breaks are always recorded.
 
-`schema` is currently 2, and each line is identified by `record_type`.
+The event log `schema` is currently 2, and each line is identified by `record_type`.
 
 ### `phase` record
 

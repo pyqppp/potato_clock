@@ -63,7 +63,7 @@ const C_CYAN: Rgb = Rgb(103, 232, 249); // 亮青色
 
 // 标题图标必须是宽度为 2 的标准 emoji。带 VS16 的 ☀️ 会被终端按 2 列渲染，
 // 而宽度计算按 1 列，导致顶边多出一列、与右侧竖线错开。
-const ICON_FOCUS: &str = "🌞";
+const ICON_FOCUS: &str = "🍅";
 const ICON_SHORT_BREAK: &str = "🌿";
 const ICON_LONG_BREAK: &str = "🌸";
 
@@ -887,6 +887,7 @@ fn hint_line(app: &App, max_scroll: usize, width: usize) -> String {
             "Space 暂停"
         },
         "N 记一笔",
+        "S 统计与随记",
     ];
     if app.is_break() {
         parts.push("←→ 切换视图");
@@ -1136,44 +1137,191 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
 }
 
 pub fn summary_lines(app: &App) -> Vec<String> {
-    const INNER: usize = 40;
+    let now_ms = now_millis();
+    let b = breath_factor(now_ms, 2800.0);
+    let accent = C_BREAK_A.lerp(C_BREAK_B, b);
+    let card_w = 48;
+
     let total_focus = fmt_duration(app.focus_secs);
     let pause_total = fmt_duration(app.displayed_paused_total(Instant::now()));
-    let border = |text: &str| paint_rgb(text, C_GREEN, false);
-    // 每行按显示宽度补齐，保证右边框对齐。
-    let row = |content: &str| {
-        let pad = INNER.saturating_sub(width_of(content));
-        format!(
-            "{}{content}{} {}",
-            border("│ "),
-            " ".repeat(pad),
-            border("│")
-        )
-    };
+    let today = app.state.today();
+    let today_focus = fmt_duration(std::time::Duration::from_secs(today.focus_secs));
+
+    let title_plain = " 🍅 今日专注成绩单 · 辛苦啦 ";
+    let title_styled = format!(
+        " {} ",
+        paint_rgb("🍅 今日专注成绩单 · 辛苦啦", accent, true)
+    );
 
     let mut lines = Vec::new();
-    lines.push(border(&format!("╭{}╮", "─".repeat(INNER + 2))));
-    lines.push(row(&paint_rgb(
-        "🍅 今日专注成绩单 · 辛苦啦！",
-        C_WHITE,
-        true,
-    )));
-    lines.push(border(&format!("├{}┤", "─".repeat(INNER + 2))));
-    lines.push(row(&format!(
-        "完成番茄：{} 轮",
-        paint_rgb(app.focus_completed, C_FOCUS_B, true)
-    )));
-    lines.push(row(&format!(
-        "累计专注：{}",
+    lines.push(box_top(title_plain, &title_styled, card_w, accent));
+    lines.push(box_row("", "", card_w, accent));
+
+    let r1_plain = format!(
+        " 本次完成：{} 轮  ·  专注 {}",
+        app.focus_completed, total_focus
+    );
+    let r1_styled = format!(
+        " 本次完成：{} 轮  ·  专注 {}",
+        paint_rgb(app.focus_completed, C_FOCUS_B, true),
         paint_rgb(&total_focus, C_GREEN, true)
-    )));
-    lines.push(row(&format!(
-        "暂停记录：{} 次（共 {}）",
+    );
+    lines.push(box_row(&r1_plain, &r1_styled, card_w, accent));
+
+    let r2_plain = format!(" 本次暂停：{} 次（共 {}）", app.pause_count, pause_total);
+    let r2_styled = format!(
+        " 本次暂停：{} 次（共 {}）",
         paint_rgb(app.pause_count, C_WHITE, false),
         paint_rgb(&pause_total, C_MUTED, false)
-    )));
-    lines.push(border(&format!("╰{}╯", "─".repeat(INNER + 2))));
+    );
+    lines.push(box_row(&r2_plain, &r2_styled, card_w, accent));
+
+    let r3_plain = format!(
+        " 今日累计：{} 轮  ·  专注 {}",
+        today.focus_completed, today_focus
+    );
+    let r3_styled = format!(
+        " 今日累计：{} 轮  ·  专注 {}",
+        paint_rgb(today.focus_completed, C_BREAK_A, true),
+        paint_rgb(&today_focus, C_CYAN, true)
+    );
+    lines.push(box_row(&r3_plain, &r3_styled, card_w, accent));
+
+    lines.push(box_row("", "", card_w, accent));
+    lines.push(box_bottom(card_w, accent));
     lines
+}
+
+/// 二级页面：历史待办与专注统计（运行中按 S 打开）。
+pub fn stats_page_lines(app: &App, width: usize, height: usize) -> Vec<String> {
+    let now_ms = now_millis();
+    let b = breath_factor(now_ms, 2800.0);
+    let accent = C_LONG_A.lerp(C_LONG_B, b);
+    let content_w = dashboard_width(width);
+    let today = app.state.today();
+    let total = app.state.totals();
+    let today_focus = fmt_duration(std::time::Duration::from_secs(today.focus_secs));
+    let total_focus = fmt_duration(std::time::Duration::from_secs(total.focus_secs));
+
+    let title_plain = " 📊 统计与随记总览 ";
+    let title_styled = format!(" {} ", paint_rgb("📊 统计与随记总览", accent, true));
+
+    let mut lines = Vec::new();
+    lines.push(box_top(title_plain, &title_styled, content_w, accent));
+    let r1_plain = format!(
+        " 今日：{} 轮  ·  专注 {today_focus}  ·  暂停 {} 次",
+        today.focus_completed, today.pause_count
+    );
+    let r1_styled = format!(
+        " 今日：{} 轮  ·  专注 {}  ·  暂停 {} 次",
+        paint_rgb(today.focus_completed, C_FOCUS_B, true),
+        paint_rgb(&today_focus, C_GREEN, true),
+        paint_rgb(today.pause_count, C_WHITE, false),
+    );
+    lines.push(box_row(&r1_plain, &r1_styled, content_w, accent));
+
+    let r2_plain = format!(
+        " 累计：{} 轮  ·  专注 {total_focus}  ·  暂停 {} 次",
+        total.focus_completed, total.pause_count
+    );
+    let r2_styled = format!(
+        " 累计：{} 轮  ·  专注 {}  ·  暂停 {} 次",
+        paint_rgb(total.focus_completed, C_LONG_A, true),
+        paint_rgb(&total_focus, C_CYAN, true),
+        paint_rgb(total.pause_count, C_WHITE, false),
+    );
+    lines.push(box_row(&r2_plain, &r2_styled, content_w, accent));
+    lines.push(box_bottom(content_w, accent));
+
+    let items = note_item_lines(app, content_w, now_ms);
+    let (sum_tab, raw_tab) = match app.note_view {
+        NoteView::Summary => (
+            paint_rgb(" ✨ AI 提炼 ", C_BREAK_A, true),
+            paint_rgb(" 📝 原始随记 ", C_MUTED, false),
+        ),
+        NoteView::Original => (
+            paint_rgb(" ✨ AI 提炼 ", C_MUTED, false),
+            paint_rgb(" 📝 原始随记 ", C_BREAK_B, true),
+        ),
+    };
+    let header_plain = " ✨ AI 提炼  |  📝 原始随记   ←→ 切换";
+    let header_styled = format!(
+        "{sum_tab}{DIM}│{RESET}{raw_tab}  {}",
+        paint_rgb("←→ 切换", C_MUTED, false)
+    );
+    lines.push(fit_plain_styled(header_plain, &header_styled, content_w));
+
+    let reserved = lines.len() + 1;
+    let available = height.saturating_sub(reserved).max(1);
+    let max_scroll = items.len().saturating_sub(available);
+    let start = app.note_scroll.min(max_scroll);
+    for item in items.iter().skip(start).take(available) {
+        lines.push(item.clone());
+    }
+
+    let hint_plain = " ←→ 切换视图  ·  ↑↓ 滚动  ·  S / Esc 返回计时";
+    lines.push(fit_plain_styled(
+        hint_plain,
+        &paint_rgb(hint_plain, C_MUTED, false),
+        content_w,
+    ));
+
+    center_block(lines, width, height)
+}
+
+/// 退出复盘页：展示本次与今日统计，并支持切换查看 AI 提炼与原始随记。
+pub fn review_lines(app: &App, width: usize, height: usize) -> Vec<String> {
+    let now_ms = now_millis();
+    let content_w = dashboard_width(width);
+    let mut lines = summary_lines(app);
+
+    let items = note_item_lines(app, content_w, now_ms);
+    let (sum_tab, raw_tab) = match app.note_view {
+        NoteView::Summary => (
+            paint_rgb(" ✨ AI 提炼 ", C_BREAK_A, true),
+            paint_rgb(" 📝 原始随记 ", C_MUTED, false),
+        ),
+        NoteView::Original => (
+            paint_rgb(" ✨ AI 提炼 ", C_MUTED, false),
+            paint_rgb(" 📝 原始随记 ", C_BREAK_B, true),
+        ),
+    };
+    let header_plain = " ✨ AI 提炼  |  📝 原始随记   ←→ 切换";
+    let header_styled = format!(
+        "{sum_tab}{DIM}│{RESET}{raw_tab}  {}",
+        paint_rgb("←→ 切换", C_MUTED, false)
+    );
+    lines.push(String::new());
+    lines.push(fit_plain_styled(header_plain, &header_styled, content_w));
+
+    let reserved = lines.len() + 1;
+    let available = height.saturating_sub(reserved).max(1);
+    let max_scroll = items.len().saturating_sub(available);
+    let start = app.note_scroll.min(max_scroll);
+    for item in items.iter().skip(start).take(available) {
+        lines.push(item.clone());
+    }
+
+    let hint_plain = " ←→ 切换视图  ·  ↑↓ 滚动  ·  Q / Enter 确认退出";
+    lines.push(fit_plain_styled(
+        hint_plain,
+        &paint_rgb(hint_plain, C_MUTED, false),
+        content_w,
+    ));
+
+    center_block(lines, width, height)
+}
+
+pub fn max_secondary_scroll(
+    app: &App,
+    width: usize,
+    height: usize,
+    reserved_header: usize,
+) -> usize {
+    let content_w = dashboard_width(width);
+    let items = note_item_lines(app, content_w, 0);
+    let available = height.saturating_sub(reserved_header + 1).max(1);
+    items.len().saturating_sub(available)
 }
 
 #[cfg(test)]
@@ -1370,7 +1518,7 @@ mod tests {
             .iter()
             .find(|line| width_of(line) > 0)
             .expect("summary has content");
-        assert_eq!(width_of(card_top), 18 + 44);
+        assert_eq!(width_of(card_top), 16 + 48);
     }
 
     #[test]

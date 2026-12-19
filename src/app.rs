@@ -1,11 +1,13 @@
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 
 use crate::ai::Outcome;
 use crate::record::{
-    APP_VERSION, JournalEvent, NoteRecord, NoteStatus, NoteUpdate, PhaseKind, RecordType,
+    APP_VERSION, AppState, JournalEvent, NoteRecord, NoteStatus, NoteUpdate, PhaseKind, RecordType,
     SCHEMA_VERSION, SessionRecord, SessionSink, SettingsSnapshot, make_id, make_note_id,
+    save_state,
 };
 
 pub const DEFAULT_FOCUS_MINUTES: u64 = 25;
@@ -164,12 +166,27 @@ pub struct App {
     pub summary: Vec<String>,
     pub note_view: NoteView,
     pub note_scroll: usize,
+    pub show_stats: bool,
+    pub state: AppState,
+    state_dir: Option<PathBuf>,
     pub input: Option<NoteInput>,
     sink: Box<dyn SessionSink>,
 }
 
 impl App {
+    #[cfg(test)]
     pub fn new(settings: Settings, sink: Box<dyn SessionSink>, now: Instant) -> Self {
+        Self::with_state(settings, sink, AppState::default(), None, now)
+    }
+
+    pub fn with_state(
+        settings: Settings,
+        sink: Box<dyn SessionSink>,
+        state: AppState,
+        state_dir: Option<PathBuf>,
+        now: Instant,
+    ) -> Self {
+        let initial_summary = state.summary.clone();
         let phase = PhaseRun::start(PhaseKind::Focus, settings.focus, 1, 1, now, Local::now());
         Self {
             settings,
@@ -187,11 +204,22 @@ impl App {
             pending_transition: None,
             warn: None,
             notes: Vec::new(),
-            summary: Vec::new(),
+            summary: initial_summary,
             note_view: NoteView::Summary,
             note_scroll: 0,
+            show_stats: false,
+            state,
+            state_dir,
             input: None,
             sink,
+        }
+    }
+
+    fn persist_state(&mut self) {
+        if let Some(dir) = &self.state_dir
+            && let Err(err) = save_state(dir, &self.state)
+        {
+            self.warn = Some(format!("状态保存失败：{err}"));
         }
     }
 
@@ -225,6 +253,8 @@ impl App {
             self.run_paused += delta;
             if delta >= PAUSE_COUNT_THRESHOLD {
                 self.pause_count += 1;
+                self.state.record_pause_count(&AppState::today_key(), 1);
+                self.persist_state();
             }
             if !delta.is_zero() {
                 self.pause_anim = Some(PauseAnimation {
@@ -253,7 +283,9 @@ impl App {
         self.run_paused += live_pause;
         if live_pause >= PAUSE_COUNT_THRESHOLD {
             self.pause_count += 1;
+            self.state.record_pause_count(&AppState::today_key(), 1);
         }
+        self.persist_state();
         self.quit = true;
         self.banner = None;
         self.input = None;
@@ -491,6 +523,8 @@ impl App {
         let (status, points, error) = match &outcome.result {
             Ok(points) => {
                 self.summary = points.clone();
+                self.state.set_summary(points.clone());
+                self.persist_state();
                 (NoteStatus::Done, points.clone(), None)
             }
             Err(err) => (NoteStatus::Failed, Vec::new(), Some(err.clone())),
@@ -568,6 +602,11 @@ impl App {
             .collect::<Vec<_>>()
             .join("\n");
         Some((ids, text))
+    }
+
+    pub fn toggle_stats(&mut self) {
+        self.show_stats = !self.show_stats;
+        self.note_scroll = 0;
     }
 
     pub fn toggle_note_view(&mut self) {
@@ -686,12 +725,17 @@ impl App {
             app_version: APP_VERSION.to_string(),
         };
 
-        let should_persist = !(phase.kind.is_focus() && actual.as_secs() < MIN_RECORDED_FOCUS_SECS);
-        if should_persist && let Err(err) = self.sink.write(JournalEvent::Phase(record)) {
-            self.warn = Some(format!("记录写入失败：{err}"));
+        let kind = phase.kind;
+        let should_persist = !(kind.is_focus() && actual.as_secs() < MIN_RECORDED_FOCUS_SECS);
+        if should_persist {
+            self.state.record_phase(&record);
+            if let Err(err) = self.sink.write(JournalEvent::Phase(record)) {
+                self.warn = Some(format!("记录写入失败：{err}"));
+            }
+            self.persist_state();
         }
 
-        if phase.kind.is_focus() {
+        if kind.is_focus() {
             self.focus_secs += actual;
             if completed {
                 self.focus_completed += 1;
