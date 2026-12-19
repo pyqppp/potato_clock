@@ -3,6 +3,7 @@ mod app;
 mod record;
 mod term;
 mod ui;
+mod wave;
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
@@ -23,7 +24,8 @@ fn run() -> io::Result<()> {
 
     loop {
         let (width, height) = ui::terminal_size();
-        renderer.draw(&ui::form_lines(&form, width), width, height)?;
+        let lines = ui::center_vertically(ui::form_lines(&form, width), height);
+        renderer.draw(&lines, width, height)?;
         if event::poll(Duration::from_millis(80))? {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -45,7 +47,9 @@ fn run() -> io::Result<()> {
     if let Some(err) = summarizer.load_error() {
         application.warn = Some(format!("AI 未启用：{err}"));
     }
+    term::phase_sound(record::PhaseKind::Focus);
 
+    let mut last_lines: Vec<String> = Vec::new();
     while !application.quit {
         while let Some(outcome) = summarizer.try_recv() {
             application.apply_note_outcome(outcome);
@@ -57,11 +61,27 @@ fn run() -> io::Result<()> {
         let max_scroll = ui::max_note_scroll(&application, width, height);
         application.note_scroll = application.note_scroll.min(max_scroll);
 
-        renderer.draw(
-            &ui::dashboard_lines(&application, now, width, height),
-            width,
-            height,
-        )?;
+        if let Some(next_kind) = application.take_phase_transition() {
+            let banner = application
+                .banner_text(now)
+                .unwrap_or("阶段切换")
+                .to_string();
+            term::phase_sound(next_kind);
+            term::notify("番茄钟", &banner);
+
+            let reveal_lines = ui::dashboard_lines(&application, now, width, height);
+            wave::play(width, height, &last_lines, &reveal_lines)?;
+            let after = Instant::now();
+            application.hold_banner(after);
+            let after_lines = ui::dashboard_lines(&application, after, width, height);
+            renderer.reset();
+            renderer.draw(&after_lines, width, height)?;
+            last_lines = after_lines;
+        } else {
+            let lines = ui::dashboard_lines(&application, now, width, height);
+            renderer.draw(&lines, width, height)?;
+            last_lines = lines;
+        }
         if application.quit {
             break;
         }
@@ -80,11 +100,12 @@ fn run() -> io::Result<()> {
         }
     }
 
+    let (width, height) = ui::terminal_size();
+    let summary = ui::center_block(ui::summary_lines(&application), width, height);
+    renderer.reset();
+    renderer.draw(&summary, width, height)?;
     let mut out = io::stdout().lock();
     write!(out, "\r\n")?;
-    for line in ui::summary_lines(&application) {
-        write!(out, "{line}\r\n")?;
-    }
     out.flush()
 }
 

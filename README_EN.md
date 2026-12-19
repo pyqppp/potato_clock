@@ -26,7 +26,8 @@ During a run:
 - A pause counts as one pause only if it lasts at least 30 seconds; shorter pauses still add time. Pauses caused by `n` input count too
 - `q` ends the current phase and exits (the record is marked incomplete)
 - After every 4 focus sessions comes a long break; long break duration = focus + break
-- A phase ends automatically, rings the terminal bell, and sends a macOS notification
+- When a phase ends naturally, a full-screen rainbow wave of color blocks sweeps from top-left to bottom-right and then clears to reveal the next screen; a system alert sound plays once (Bottle when focus starts, Blow when a break starts, via `afplay` on macOS, falling back to the terminal bell if playback fails or on other platforms) and a macOS notification is sent
+- The setup, timer, break, and exit summary screens are all centered horizontally and vertically in the terminal
 
 During breaks:
 

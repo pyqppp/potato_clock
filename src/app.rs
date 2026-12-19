@@ -157,6 +157,7 @@ pub struct App {
     pub pause_anim: Option<PauseAnimation>,
     pub quit: bool,
     pub banner: Option<(String, Instant)>,
+    pending_transition: Option<PhaseKind>,
     pub warn: Option<String>,
     pub notes: Vec<Note>,
     /// AI 合并修订后的完整总结列表，休息阶段按它展示。
@@ -183,6 +184,7 @@ impl App {
             pause_anim: None,
             quit: false,
             banner: None,
+            pending_transition: None,
             warn: None,
             notes: Vec::new(),
             summary: Vec::new(),
@@ -647,10 +649,20 @@ impl App {
             Local::now(),
         );
         self.note_scroll = 0;
-        self.banner = Some((banner.clone(), now + Duration::from_millis(1200)));
+        self.banner = Some((banner, now + Duration::from_millis(1200)));
+        self.pending_transition = Some(next_kind);
+    }
 
-        crate::term::beep();
-        crate::term::notify("番茄钟", &banner);
+    /// 取走刚发生的阶段切换（供主循环播放切换动画和提示音）。
+    pub fn take_phase_transition(&mut self) -> Option<PhaseKind> {
+        self.pending_transition.take()
+    }
+
+    /// 切换动画播放完后重新计时顶部横幅的显示时间。
+    pub fn hold_banner(&mut self, now: Instant) {
+        if let Some((_, until)) = &mut self.banner {
+            *until = now + Duration::from_millis(1200);
+        }
     }
 
     fn write_record(&mut self, now: Instant, completed: bool, end_reason: &str, actual: Duration) {
@@ -848,6 +860,16 @@ mod tests {
         assert_eq!(app.phase.kind, PhaseKind::Focus);
         app.tick(t0 + Duration::from_secs(2340));
         assert_eq!(app.phase.kind, PhaseKind::ShortBreak);
+    }
+
+    #[test]
+    fn phase_transition_is_reported_once() {
+        let (mut app, _sink, t0) = setup();
+        let focus = app.settings.focus.as_secs();
+        assert_eq!(app.take_phase_transition(), None);
+        app.tick(t0 + Duration::from_secs(focus));
+        assert_eq!(app.take_phase_transition(), Some(PhaseKind::ShortBreak));
+        assert_eq!(app.take_phase_transition(), None);
     }
 
     #[test]

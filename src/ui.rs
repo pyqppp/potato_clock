@@ -177,6 +177,40 @@ fn center_line(plain: &str, styled: &str, width: usize) -> String {
     format!("{}{styled}", " ".repeat(left_pad))
 }
 
+/// 运行界面的最大内容宽度；卡片、随记列表与提示都限制在同一列宽内居中。
+const DASHBOARD_MAX_WIDTH: usize = 72;
+
+fn dashboard_width(width: usize) -> usize {
+    width.saturating_sub(1).min(DASHBOARD_MAX_WIDTH)
+}
+
+fn center_ansi(line: &str, width: usize) -> String {
+    let w = width_of(line);
+    if w == 0 || w >= width {
+        return line.to_string();
+    }
+    let left_pad = (width - w) / 2;
+    format!("{}{line}", " ".repeat(left_pad))
+}
+
+pub fn center_vertically(lines: Vec<String>, height: usize) -> Vec<String> {
+    if lines.len() >= height {
+        return lines;
+    }
+    let top = (height - lines.len()) / 2;
+    let mut out = vec![String::new(); top];
+    out.extend(lines);
+    out
+}
+
+pub fn center_block(lines: Vec<String>, width: usize, height: usize) -> Vec<String> {
+    let centered = lines
+        .iter()
+        .map(|line| center_ansi(line, width))
+        .collect::<Vec<_>>();
+    center_vertically(centered, height)
+}
+
 fn box_row(inner_plain: &str, inner_styled: &str, box_width: usize, border_color: Rgb) -> String {
     if box_width < 4 {
         return fit_plain_styled(inner_plain, inner_styled, box_width);
@@ -246,6 +280,12 @@ impl Renderer {
             last_lines: 0,
             last_size: None,
         }
+    }
+
+    /// 外部覆盖屏幕内容（如切换动画）后，下次绘制重新清屏。
+    pub fn reset(&mut self) {
+        self.last_lines = 0;
+        self.last_size = None;
     }
 
     pub fn draw(&mut self, lines: &[String], width: usize, height: usize) -> io::Result<()> {
@@ -435,7 +475,6 @@ pub fn form_lines(form: &Form, width: usize) -> Vec<String> {
     let card_w = width.saturating_sub(1).min(54);
 
     let mut lines = Vec::new();
-    lines.push(String::new());
 
     let title_plain = " 🍅 POTATO CLOCK · 专注时钟 ";
     let title_styled = format!(
@@ -820,8 +859,9 @@ fn note_layout(app: &App, width: usize, height: usize, now_ms: i64) -> Option<No
         "{sum_tab}{DIM}│{RESET}{raw_tab}  {}",
         paint_rgb("←→ 切换", C_MUTED, false)
     );
-    let header = fit_plain_styled(header_plain, &header_styled, width.saturating_sub(1));
-    let items = note_item_lines(app, width.saturating_sub(1), now_ms);
+    let content_w = dashboard_width(width);
+    let header = fit_plain_styled(header_plain, &header_styled, content_w);
+    let items = note_item_lines(app, content_w, now_ms);
     // 卡片 5 行 + 可能的提示横幅 + 可能的告警 + 列表标题 + 底部快捷键提示
     let reserved = 7 + usize::from(app.banner.is_some()) + usize::from(app.warn.is_some());
     let available = height.saturating_sub(reserved).max(1);
@@ -1013,7 +1053,8 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
         )
     };
 
-    let card_w = width.saturating_sub(1).min(72);
+    let content_w = dashboard_width(width);
+    let card_w = content_w;
     let mut lines = Vec::new();
     lines.push(box_top(&title_plain, &title_styled, card_w, accent));
 
@@ -1050,7 +1091,7 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
         lines.push(fit_plain_styled(
             &plain,
             &paint_rgb(&plain, C_GREEN, true),
-            width.saturating_sub(1),
+            content_w,
         ));
     }
 
@@ -1058,13 +1099,13 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
         lines.push(fit_plain_styled(
             &format!(" ⚠ {warn}"),
             &paint_rgb(format!(" ⚠ {warn}"), C_RED, false),
-            width.saturating_sub(1),
+            content_w,
         ));
     }
 
     if let (Some(text), Some(cursor)) = (app.input_text(), app.input_cursor()) {
         lines.push(String::new());
-        lines.push(note_input_line(text, cursor, width));
+        lines.push(note_input_line(text, cursor, content_w));
     } else if let Some(layout) = note_layout(app, width, height, now_ms) {
         lines.push(layout.header);
         let available = height.saturating_sub(lines.len() + 1).max(1);
@@ -1072,12 +1113,26 @@ pub fn dashboard_lines(app: &App, now: Instant, width: usize, height: usize) -> 
         for item in layout.items.iter().skip(start).take(available) {
             lines.push(item.clone());
         }
-        lines.push(hint_line(app, layout.max_scroll, width));
+        lines.push(hint_line(app, layout.max_scroll, content_w));
     } else {
-        lines.push(hint_line(app, 0, width));
+        lines.push(hint_line(app, 0, content_w));
     }
 
-    lines
+    let left_pad = width.saturating_sub(content_w) / 2;
+    let pad = " ".repeat(left_pad);
+    let padded: Vec<String> = lines
+        .into_iter()
+        .map(|line| format!("{pad}{line}"))
+        .collect();
+    // 横幅和告警是临时行：居中时不计入高度，避免它们出现或消失时整块界面上下跳动。
+    let transient = usize::from(app.banner_text(now).is_some()) + usize::from(app.warn.is_some());
+    let base_len = padded.len().saturating_sub(transient);
+    let ideal_top = height.saturating_sub(base_len) / 2;
+    let max_top = height.saturating_sub(padded.len());
+    let top = ideal_top.min(max_top);
+    let mut out = vec![String::new(); top];
+    out.extend(padded);
+    out
 }
 
 pub fn summary_lines(app: &App) -> Vec<String> {
@@ -1097,7 +1152,6 @@ pub fn summary_lines(app: &App) -> Vec<String> {
     };
 
     let mut lines = Vec::new();
-    lines.push(String::new());
     lines.push(border(&format!("╭{}╮", "─".repeat(INNER + 2))));
     lines.push(row(&paint_rgb(
         "🍅 今日专注成绩单 · 辛苦啦！",
@@ -1119,7 +1173,6 @@ pub fn summary_lines(app: &App) -> Vec<String> {
         paint_rgb(&pause_total, C_MUTED, false)
     )));
     lines.push(border(&format!("╰{}╯", "─".repeat(INNER + 2))));
-    lines.push(String::new());
     lines
 }
 
@@ -1264,7 +1317,7 @@ mod tests {
         let form = Form::new();
         for width in [40usize, 53, 54, 55, 72, 80, 120, 181] {
             let lines = form_lines(&form, width);
-            let widths: Vec<usize> = lines.iter().skip(1).map(|line| width_of(line)).collect();
+            let widths: Vec<usize> = lines.iter().map(|line| width_of(line)).collect();
             assert!(
                 widths.windows(2).all(|w| w[0] == w[1]),
                 "form {width}: {widths:?}"
@@ -1274,12 +1327,50 @@ mod tests {
         let app = make_app(25, 5);
         for width in [40usize, 53, 54, 55, 72, 80, 120, 181] {
             let lines = dashboard_lines(&app, Instant::now(), width, 24);
-            let widths: Vec<usize> = lines.iter().take(5).map(|line| width_of(line)).collect();
+            let widths: Vec<usize> = lines
+                .iter()
+                .filter(|line| width_of(line) > 0)
+                .take(5)
+                .map(|line| width_of(line))
+                .collect();
             assert!(
-                widths.windows(2).all(|w| w[0] == w[1]),
+                widths.len() == 5 && widths.windows(2).all(|w| w[0] == w[1]),
                 "dashboard {width}: {widths:?}"
             );
         }
+    }
+
+    #[test]
+    fn all_screens_are_centered() {
+        let form_base = form_lines(&Form::new(), 80);
+        let form = center_vertically(form_base.clone(), 24);
+        let top = form.iter().take_while(|line| width_of(line) == 0).count();
+        assert_eq!(top, (24 - form_base.len()) / 2);
+
+        let app = make_app(25, 5);
+        let lines = dashboard_lines(&app, Instant::now(), 80, 24);
+        let content: Vec<&String> = lines.iter().filter(|line| width_of(line) > 0).collect();
+        let top = lines.iter().take_while(|line| width_of(line) == 0).count();
+        assert_eq!(top, (24 - content.len()) / 2);
+        let card_top = lines
+            .iter()
+            .find(|line| width_of(line) > 0)
+            .expect("dashboard has content");
+        assert_eq!(width_of(card_top), 4 + 72);
+        assert!(plain(card_top).starts_with("    ╭"), "{}", plain(card_top));
+
+        let summary = center_block(summary_lines(&app), 80, 24);
+        let top = summary
+            .iter()
+            .take_while(|line| width_of(line) == 0)
+            .count();
+        let content = summary.iter().filter(|line| width_of(line) > 0).count();
+        assert_eq!(top, (24 - content) / 2);
+        let card_top = summary
+            .iter()
+            .find(|line| width_of(line) > 0)
+            .expect("summary has content");
+        assert_eq!(width_of(card_top), 18 + 44);
     }
 
     #[test]
