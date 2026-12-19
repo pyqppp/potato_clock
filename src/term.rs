@@ -1,5 +1,4 @@
 use std::io::{self, Write};
-use std::path::Path;
 use std::process::Command;
 
 use crossterm::cursor::{Hide, Show};
@@ -46,7 +45,8 @@ pub fn phase_sound(kind: PhaseKind) {
             PhaseKind::ShortBreak | PhaseKind::LongBreak => "Blow",
         };
         let path = format!("/System/Library/Sounds/{name}.aiff");
-        if Path::new(&path).exists() && Command::new("afplay").arg(&path).spawn().is_ok() {
+        if std::path::Path::new(&path).exists() && Command::new("afplay").arg(&path).spawn().is_ok()
+        {
             return;
         }
     }
